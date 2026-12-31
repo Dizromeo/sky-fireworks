@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#05070d" />
+  <title>SkyBurst AR — Live Camera Fireworks</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <!-- Hidden live camera video source -->
+    <video id="cameraVideo" playsinline autoplay muted></video>
+
+    <!-- Main composited AR viewport canvas -->
+    <canvas id="arCanvas"></canvas>
+
+    <!-- Subtle sky-flash overlay indicator (optional debug / guidance) -->
+    <div id="tapRippleLayer" class="tap-ripple-layer" aria-hidden="true"></div>
+
+    <!-- Top HUD Bar -->
+    <header id="topHud" class="top-hud hidden">
+      <div id="skyStatusPill" class="status-pill status-checking" role="status" aria-live="polite">
+        <span class="status-dot"></span>
+        <span id="skyStatusText">Scanning sky…</span>
+        <span id="pitchBadge" class="pitch-badge hidden">0°</span>
+      </div>
+
+      <div class="top-actions">
+        <button id="btnFlipCam" class="icon-btn" type="button" title="Switch Front / Back Camera" aria-label="Switch camera">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 7h-3l-2-2H9L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2Z"/>
+            <path d="M9 13a3 3 0 0 1 5.2-2"/>
+            <path d="M15 13a3 3 0 0 1-5.2 2"/>
+            <polyline points="14.5 9.5 14.5 11.5 12.5 11.5"/>
+            <polyline points="9.5 16.5 9.5 14.5 11.5 14.5"/>
+          </svg>
+        </button>
+
+        <button id="btnSound" class="icon-btn active" type="button" title="Toggle Sound" aria-label="Toggle sound">
+          <svg id="iconSoundOn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+          </svg>
+          <svg id="iconSoundOff" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <line x1="23" y1="9" x2="17" y2="15"/>
+            <line x1="17" y1="9" x2="23" y2="15"/>
+          </svg>
+        </button>
+
+        <button id="btnSettings" class="icon-btn" type="button" title="AR Settings & Sky Lock" aria-label="AR settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="21" x2="4" y2="14"/>
+            <line x1="4" y1="10" x2="4" y2="3"/>
+            <line x1="12" y1="21" x2="12" y2="12"/>
+            <line x1="12" y1="8" x2="12" y2="3"/>
+            <line x1="20" y1="21" x2="20" y2="16"/>
+            <line x1="20" y1="12" x2="20" y2="3"/>
+            <line x1="1" y1="14" x2="7" y2="14"/>
+            <line x1="9" y1="8" x2="15" y2="8"/>
+            <line x1="17" y1="16" x2="23" y2="16"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Camera Mode & Person Layer Badge -->
+    <div id="modeSubtleTag" class="mode-tag hidden">
+      <span id="cameraModeLabel">Back Cam</span>
+      <span id="personSegLabel" class="person-seg-badge hidden">• Behind Person ON</span>
+    </div>
+
+    <!-- Center Guidance Prompt when aimed at ground or no clear sky -->
+    <div id="skyGuardBanner" class="sky-guard-banner hidden" aria-live="polite">
+      <div class="guard-icon" id="guardIcon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="18 15 12 9 6 15"/>
+          <polyline points="18 9 12 3 6 9"/>
+        </svg>
+      </div>
+      <div class="guard-text">
+        <strong id="guardTitle">Point Camera at the Sky</strong>
+        <span id="guardSub">Fireworks only ignite in clear open sky</span>
+      </div>
+    </div>
+
+    <!-- Settings Popover Drawer -->
+    <aside id="settingsDrawer" class="settings-drawer hidden" aria-label="AR settings">
+      <div class="drawer-header">
+        <span>AR Controls</span>
+        <button id="btnCloseSettings" class="drawer-close" type="button" aria-label="Close settings">✕</button>
+      </div>
+
+      <label class="toggle-row">
+        <div>
+          <strong>Strict Sky Lock</strong>
+          <small>Hide fireworks on ground &amp; non-sky</small>
+        </div>
+        <input type="checkbox" id="toggleSkyLock" checked />
+        <span class="toggle-switch"></span>
+      </label>
+
+      <label class="toggle-row">
+        <div>
+          <strong>Person Behind-Layer (AI)</strong>
+          <small>Put fireworks behind you on front cam</small>
+        </div>
+        <input type="checkbox" id="togglePersonSeg" checked />
+        <span class="toggle-switch"></span>
+      </label>
+
+      <label class="toggle-row">
+        <div>
+          <strong>Show Sky / Person Mask</strong>
+          <small>Preview detected sky (cyan) &amp; person (pink)</small>
+        </div>
+        <input type="checkbox" id="toggleDebugMask" />
+        <span class="toggle-switch"></span>
+      </label>
+
+      <label class="toggle-row">
+        <div>
+          <strong>Simulated Night Sky</strong>
+          <small>Test without a camera or indoors</small>
+        </div>
+        <input type="checkbox" id="toggleDemoMode" />
+        <span class="toggle-switch"></span>
+      </label>
+
+      <div class="drawer-footnote" id="sensorInfoText">
+        Gyroscope: Waiting for motion data
+      </div>
+    </aside>
+
+    <!-- Bottom Launch Control Dock -->
+    <footer id="bottomDock" class="bottom-dock hidden">
+      <div class="dock-hint" id="dockHint">Tap anywhere in the sky or press a shell below</div>
+
+      <div class="shell-buttons" role="group" aria-label="Launch fireworks">
+        <button class="shell-btn" data-shell="peony" type="button">
+          <span class="shell-orb orb-peony"></span>
+          <span class="shell-name">Peony</span>
+        </button>
+
+        <button class="shell-btn" data-shell="willow" type="button">
+          <span class="shell-orb orb-willow"></span>
+          <span class="shell-name">Willow</span>
+        </button>
+
+        <button class="shell-btn shell-btn-primary" data-shell="chrysanthemum" type="button">
+          <span class="shell-orb orb-chrys"></span>
+          <span class="shell-name">Burst</span>
+        </button>
+
+        <button class="shell-btn" data-shell="saturn" type="button">
+          <span class="shell-orb orb-saturn"></span>
+          <span class="shell-name">Ring</span>
+        </button>
+
+        <button class="shell-btn" data-shell="crackle" type="button">
+          <span class="shell-orb orb-crackle"></span>
+          <span class="shell-name">Crackle</span>
+        </button>
+      </div>
+
+      <div class="dock-secondary">
+        <button id="btnFinale" class="pill-action pill-finale" type="button">
+          ✦ Launch Finale
+        </button>
+        <button id="btnAutoShow" class="pill-action" type="button">
+          Auto Show: Off
+        </button>
+      </div>
+    </footer>
+
+    <!-- Welcome / Permission Launch Screen -->
+    <section id="startOverlay" class="start-overlay">
+      <div class="start-card">
+        <div class="brand-badge">AR SKY DISPLAY</div>
+        <h1>SkyBurst</h1>
+        <p class="start-desc">
+          Aim your camera at the sky to launch realistic fireworks.
+          Switch to the front camera to place bursts right behind you.
+        </p>
+
+        <ul class="feature-list">
+          <li><span>Back Cam</span> Tap sky or press shell buttons to launch</li>
+          <li><span>Front Cam</span> AI places fireworks cleanly behind you</li>
+          <li><span>Sky Lock</span> Blocks ground &amp; renders only on clear sky</li>
+        </ul>
+
+        <div class="start-actions">
+          <button id="btnStartBack" class="cta-primary" type="button">
+            Open Back Camera
+          </button>
+          <button id="btnStartFront" class="cta-secondary" type="button">
+            Open Front Camera (Selfie AR)
+          </button>
+          <button id="btnStartDemo" class="cta-ghost" type="button">
+            Preview in Demo Night Sky
+          </button>
+        </div>
+
+        <p id="startError" class="start-error hidden"></p>
+        <p class="start-note">Runs 100% on your device · Requires HTTPS on mobile</p>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
