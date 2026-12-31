@@ -3,6 +3,8 @@
  * Loads the user's real firework SFX clips (`assets/sfx/firework_1..3.mp3`)
  * and plays stereo-panned, pitch-varied launch whistles, crisp sky booms,
  * and full finale barrages—with automatic synthesized fallback while loading.
+ * Also routes master output to a MediaStreamAudioDestinationNode so camera
+ * recordings include crisp firework SFX.
  */
 
 const SFX_FILES = [
@@ -11,7 +13,7 @@ const SFX_FILES = [
   "./assets/sfx/firework_3.mp3",
 ];
 
-// Curated [clipIndex, offsetSec, durationSec, gain] slices from the 3 SFX clips
+// Curated slices from the 3 SFX clips
 const LAUNCH_WHISTLE_SLICES = [
   { clip: 1, offset: 0.02, duration: 0.78, gain: 0.55 },
   { clip: 2, offset: 0.02, duration: 0.85, gain: 0.58 },
@@ -35,6 +37,8 @@ const CRACKLE_SLICES = [
 export class FireworkAudio {
   constructor() {
     this.ctx = null;
+    this.masterGain = null;
+    this.recordDest = null;
     this.noiseBuffer = null;
     this.buffers = [null, null, null];
     this.loadingStarted = false;
@@ -46,6 +50,15 @@ export class FireworkAudio {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = 1.0;
+      this.masterGain.connect(this.ctx.destination);
+
+      if (typeof this.ctx.createMediaStreamDestination === "function") {
+        this.recordDest = this.ctx.createMediaStreamDestination();
+        this.masterGain.connect(this.recordDest);
+      }
+
       this._createNoiseBuffer();
     }
     if (this.ctx && this.ctx.state === "suspended") {
@@ -55,6 +68,11 @@ export class FireworkAudio {
       this.loadingStarted = true;
       this._loadSamples();
     }
+  }
+
+  getRecordStream() {
+    this.unlock();
+    return this.recordDest ? this.recordDest.stream : null;
   }
 
   setEnabled(flag) {
@@ -87,7 +105,22 @@ export class FireworkAudio {
     this.noiseBuffer = buffer;
   }
 
-  _playSlice(slice, { pan = 0, delay = 0, volume = 1.0, rateMin = 0.93, rateMax = 1.08, fadeIn = 0.015, fadeOut = 0.14 } = {}) {
+  _outNode() {
+    return this.masterGain || this.ctx.destination;
+  }
+
+  _playSlice(
+    slice,
+    {
+      pan = 0,
+      delay = 0,
+      volume = 1.0,
+      rateMin = 0.93,
+      rateMax = 1.08,
+      fadeIn = 0.015,
+      fadeOut = 0.14,
+    } = {}
+  ) {
     const buffer = this.buffers[slice.clip];
     if (!buffer || !this.ctx) return false;
 
@@ -114,13 +147,12 @@ export class FireworkAudio {
     const panner = this._createPanner(pan);
     src.connect(gainNode);
     gainNode.connect(panner);
-    panner.connect(this.ctx.destination);
+    panner.connect(this._outNode());
 
     src.start(now, slice.offset, playDur);
     return true;
   }
 
-  /** Play real rocket whistle slice on launch (with synth fallback) */
   playLaunch(pan = 0) {
     if (!this.enabled || !this.ctx) return;
     if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
@@ -142,7 +174,6 @@ export class FireworkAudio {
     this._playSynthLaunch(pan);
   }
 
-  /** Play real explosion boom / crackle slice on burst (with synth fallback) */
   playExplosion(intensity = 1.0, pan = 0, withCrackle = false) {
     if (!this.enabled || !this.ctx) return;
     if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
@@ -152,7 +183,6 @@ export class FireworkAudio {
 
     if (readySlices.length > 0) {
       const chosen = readySlices[Math.floor(Math.random() * readySlices.length)];
-      // Slight realistic speed-of-sound delay (50-95ms)
       const delay = 0.045 + Math.random() * 0.05;
       this._playSlice(chosen, {
         pan,
@@ -169,7 +199,6 @@ export class FireworkAudio {
     this._playSynthExplosion(intensity, pan, withCrackle);
   }
 
-  /** Play layered full real SFX barrage for the Finale button */
   playFinale() {
     if (!this.enabled || !this.ctx) return;
     if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
@@ -200,7 +229,7 @@ export class FireworkAudio {
     oscGain.gain.setValueAtTime(0.16, now);
     oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
     osc.connect(oscGain);
-    oscGain.connect(this.ctx.destination);
+    oscGain.connect(this._outNode());
     osc.start(now);
     osc.stop(now + 0.17);
 
@@ -221,7 +250,7 @@ export class FireworkAudio {
     noise.connect(filter);
     filter.connect(gain);
     gain.connect(panner);
-    panner.connect(this.ctx.destination);
+    panner.connect(this._outNode());
     noise.start(now, Math.random() * 0.6, 0.58);
   }
 
@@ -230,7 +259,7 @@ export class FireworkAudio {
     const delay = 0.07 + Math.random() * 0.06;
     const t = this.ctx.currentTime + delay;
     const panner = this._createPanner(pan);
-    panner.connect(this.ctx.destination);
+    panner.connect(this._outNode());
 
     const sub = this.ctx.createOscillator();
     const subGain = this.ctx.createGain();

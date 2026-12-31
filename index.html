@@ -17,7 +17,7 @@
     <!-- Main composited AR viewport canvas -->
     <canvas id="arCanvas"></canvas>
 
-    <!-- Subtle sky-flash overlay indicator (optional debug / guidance) -->
+    <!-- Tap feedback ripple layer -->
     <div id="tapRippleLayer" class="tap-ripple-layer" aria-hidden="true"></div>
 
     <!-- Top HUD Bar -->
@@ -136,43 +136,124 @@
       </div>
     </aside>
 
-    <!-- Bottom Launch Control Dock -->
+    <!-- Custom Name Firework Modal Sheet -->
+    <section id="nameModal" class="name-modal hidden" role="dialog" aria-modal="true" aria-label="Custom Name Firework">
+      <div class="name-card">
+        <div class="drawer-header">
+          <span>Custom Name Firework</span>
+          <button id="btnCloseNameModal" class="drawer-close" type="button" aria-label="Close">✕</button>
+        </div>
+
+        <p class="name-desc">Launch a sky burst that forms glowing sparks spelling any name or message.</p>
+
+        <input
+          id="customNameInput"
+          class="name-input"
+          type="text"
+          maxlength="22"
+          placeholder="e.g. ROMEO, 2027, HAPPY NEW YEAR"
+          autocomplete="off"
+          spellcheck="false"
+        />
+
+        <div class="theme-picker" role="radiogroup" aria-label="Spark color">
+          <button type="button" class="theme-chip active" data-theme="gold">
+            <span class="swatch swatch-gold"></span>Gold
+          </button>
+          <button type="button" class="theme-chip" data-theme="cyan">
+            <span class="swatch swatch-cyan"></span>Cyan
+          </button>
+          <button type="button" class="theme-chip" data-theme="rose">
+            <span class="swatch swatch-rose"></span>Rose
+          </button>
+          <button type="button" class="theme-chip" data-theme="violet">
+            <span class="swatch swatch-violet"></span>Violet
+          </button>
+          <button type="button" class="theme-chip" data-theme="rainbow">
+            <span class="swatch swatch-rainbow"></span>Rainbow
+          </button>
+        </div>
+
+        <label class="toggle-row name-toggle-row">
+          <div>
+            <strong>Include in Auto Show</strong>
+            <small>Mix your name into Auto Show bursts</small>
+          </div>
+          <input type="checkbox" id="toggleAutoName" checked />
+          <span class="toggle-switch"></span>
+        </label>
+
+        <div class="name-actions">
+          <button id="btnLaunchCustomName" class="cta-primary" type="button">
+            ✦ Launch Name Firework
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right-Side Vertical Camera Control Rail -->
+    <aside id="sideRail" class="side-rail hidden" aria-label="Firework controls">
+      <button id="btnAutoShow" class="rail-btn" type="button" aria-pressed="false">
+        <span class="rail-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="5 3 19 12 5 21 5 3"/>
+          </svg>
+        </span>
+        <span class="rail-label">Auto</span>
+      </button>
+
+      <button id="btnLaunch" class="rail-btn rail-btn-launch" type="button">
+        <span class="rail-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v4"/>
+            <path d="m16.2 7.8 2.9-2.9"/>
+            <path d="M18 12h4"/>
+            <path d="m16.2 16.2 2.9 2.9"/>
+            <path d="M12 18v4"/>
+            <path d="m4.9 19.1 2.9-2.9"/>
+            <path d="M2 12h4"/>
+            <path d="m4.9 4.9 2.9 2.9"/>
+            <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="rail-label">Launch</span>
+      </button>
+
+      <button id="btnNameFirework" class="rail-btn rail-btn-name" type="button">
+        <span class="rail-icon rail-icon-text">Aa</span>
+        <span class="rail-label" id="railNameLabel">Name</span>
+      </button>
+
+      <button id="btnFinale" class="rail-btn rail-btn-finale" type="button">
+        <span class="rail-icon">✦</span>
+        <span class="rail-label">Finale</span>
+      </button>
+    </aside>
+
+    <!-- Saved Recording Toast -->
+    <div id="clipToast" class="clip-toast hidden" role="status" aria-live="polite">
+      <div class="clip-toast-info">
+        <strong>Video Recorded</strong>
+        <span id="clipToastMeta">00:05</span>
+      </div>
+      <div class="clip-toast-actions">
+        <button id="btnSaveClip" class="clip-save-btn" type="button">Save / Share</button>
+        <button id="btnDismissClip" class="clip-close-btn" type="button" aria-label="Dismiss">✕</button>
+      </div>
+    </div>
+
+    <!-- Bottom Camera Record Dock -->
     <footer id="bottomDock" class="bottom-dock hidden">
-      <div class="dock-hint" id="dockHint">Tap anywhere in the sky or press a shell below</div>
-
-      <div class="shell-buttons" role="group" aria-label="Launch fireworks">
-        <button class="shell-btn" data-shell="peony" type="button">
-          <span class="shell-orb orb-peony"></span>
-          <span class="shell-name">Peony</span>
-        </button>
-
-        <button class="shell-btn" data-shell="willow" type="button">
-          <span class="shell-orb orb-willow"></span>
-          <span class="shell-name">Willow</span>
-        </button>
-
-        <button class="shell-btn shell-btn-primary" data-shell="chrysanthemum" type="button">
-          <span class="shell-orb orb-chrys"></span>
-          <span class="shell-name">Burst</span>
-        </button>
-
-        <button class="shell-btn" data-shell="saturn" type="button">
-          <span class="shell-orb orb-saturn"></span>
-          <span class="shell-name">Ring</span>
-        </button>
-
-        <button class="shell-btn" data-shell="crackle" type="button">
-          <span class="shell-orb orb-crackle"></span>
-          <span class="shell-name">Crackle</span>
-        </button>
+      <div id="recTimerPill" class="rec-timer-pill hidden">
+        <span class="rec-dot"></span>
+        <span id="recTimerText">00:00</span>
       </div>
 
-      <div class="dock-secondary">
-        <button id="btnFinale" class="pill-action pill-finale" type="button">
-          ✦ Launch Finale
-        </button>
-        <button id="btnAutoShow" class="pill-action" type="button">
-          Auto Show: Off
+      <div class="dock-hint" id="dockHint">Tap sky to launch · Press center to record</div>
+
+      <div class="record-bar">
+        <button id="btnRecord" class="record-btn" type="button" aria-label="Start recording" aria-pressed="false">
+          <span class="record-core"></span>
         </button>
       </div>
     </footer>
@@ -183,14 +264,15 @@
         <div class="brand-badge">AR SKY DISPLAY</div>
         <h1>SkyBurst</h1>
         <p class="start-desc">
-          Aim your camera at the sky to launch realistic fireworks.
-          Switch to the front camera to place bursts right behind you.
+          Aim your camera at the sky to launch realistic fireworks &amp; record video.
+          Switch to front cam to place bursts and custom names right behind you.
         </p>
 
         <ul class="feature-list">
-          <li><span>Back Cam</span> Tap sky or press shell buttons to launch</li>
+          <li><span>Record AR</span> Capture live video with real firework SFX</li>
           <li><span>Front Cam</span> AI places fireworks cleanly behind you</li>
           <li><span>Sky Lock</span> Blocks ground &amp; renders only on clear sky</li>
+          <li><span>Custom Name</span> Spell any name in glowing sky sparks</li>
         </ul>
 
         <div class="start-actions">

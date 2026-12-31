@@ -1,22 +1,21 @@
 import { FireworkAudio } from "./audio.js";
 import { FireworkEngine } from "./fireworks.js";
 import { PersonSegmenter } from "./personSegmenter.js";
+import { ARRecorder } from "./recorder.js";
 import { SkyDetector } from "./skyDetector.js";
 
 /**
- * SkyBurst AR — Main Camera, Compositor & UI Controller
- *
- * Rendering Pipeline (60fps):
- * 1. Draw live camera feed (cover-cropped, mirrored on front cam) OR simulated night scene
- * 2. Update & render physics fireworks onto offscreen canvas
- * 3. Mask fireworks strictly to detected clear sky (destination-in) so they NEVER appear
- *    on ground, rooftops, buildings, or non-sky surfaces
- * 4. Composite sky-masked fireworks with additive ("lighter") glow onto the main canvas
- * 5. On Front Cam (when person is in scene): composite AI-segmented person cutout ON TOP
- *    of the fireworks so bursts explode cleanly behind the person!
+ * SkyBurst AR — Main Camera, Compositor, Video Recorder & Custom Name Controller
  */
 
 const SHELL_TYPES = ["peony", "willow", "chrysanthemum", "saturn", "crackle"];
+
+function formatTimer(sec) {
+  const total = Math.max(0, Math.floor(sec));
+  const m = String(Math.floor(total / 60)).padStart(2, "0");
+  const s = String(total % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
 
 class SkyBurstApp {
   constructor() {
@@ -28,6 +27,7 @@ class SkyBurstApp {
     this.startOverlay = document.getElementById("startOverlay");
     this.startError = document.getElementById("startError");
     this.topHud = document.getElementById("topHud");
+    this.sideRail = document.getElementById("sideRail");
     this.bottomDock = document.getElementById("bottomDock");
     this.modeSubtleTag = document.getElementById("modeSubtleTag");
     this.cameraModeLabel = document.getElementById("cameraModeLabel");
@@ -49,7 +49,27 @@ class SkyBurstApp {
     this.toggleDebugMask = document.getElementById("toggleDebugMask");
     this.toggleDemoMode = document.getElementById("toggleDemoMode");
 
+    // Side rail & record controls
     this.btnAutoShow = document.getElementById("btnAutoShow");
+    this.btnLaunch = document.getElementById("btnLaunch");
+    this.btnNameFirework = document.getElementById("btnNameFirework");
+    this.railNameLabel = document.getElementById("railNameLabel");
+    this.btnFinale = document.getElementById("btnFinale");
+
+    this.btnRecord = document.getElementById("btnRecord");
+    this.recTimerPill = document.getElementById("recTimerPill");
+    this.recTimerText = document.getElementById("recTimerText");
+    this.clipToast = document.getElementById("clipToast");
+    this.clipToastMeta = document.getElementById("clipToastMeta");
+    this.btnSaveClip = document.getElementById("btnSaveClip");
+    this.btnDismissClip = document.getElementById("btnDismissClip");
+
+    // Custom Name Firework modal
+    this.nameModal = document.getElementById("nameModal");
+    this.customNameInput = document.getElementById("customNameInput");
+    this.toggleAutoName = document.getElementById("toggleAutoName");
+    this.btnLaunchCustomName = document.getElementById("btnLaunchCustomName");
+
     this.btnSound = document.getElementById("btnSound");
     this.iconSoundOn = document.getElementById("iconSoundOn");
     this.iconSoundOff = document.getElementById("iconSoundOff");
@@ -69,11 +89,12 @@ class SkyBurstApp {
     this.fireworks = new FireworkEngine(this.audio);
     this.skyDetector = new SkyDetector();
     this.personSegmenter = new PersonSegmenter();
+    this.recorder = new ARRecorder(this.canvas, this.audio);
 
     // App state
     this.started = false;
     this.demoMode = false;
-    this.facingMode = "environment"; // "environment" (back) | "user" (front)
+    this.facingMode = "environment";
     this.stream = null;
     this.strictSkyLock = true;
     this.personSegEnabled = true;
@@ -81,12 +102,17 @@ class SkyBurstApp {
     this.soundEnabled = true;
     this.autoShow = false;
     this.nextAutoLaunchMs = 0;
+    this.autoShowBurstCounter = 0;
+
+    // Custom name firework state
+    this.customName = "";
+    this.customNameTheme = "gold";
+    this.includeNameInAuto = true;
 
     this.viewportW = window.innerWidth;
     this.viewportH = window.innerHeight;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    // Demo scene stars & skyline seed
     this.demoStars = Array.from({ length: 75 }, () => ({
       x: Math.random(),
       y: Math.random() * 0.62,
@@ -168,30 +194,93 @@ class SkyBurstApp {
       }
     });
 
-    // Shell buttons
-    document.querySelectorAll(".shell-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        this.audio.unlock();
-        const type = btn.dataset.shell || "chrysanthemum";
-        this._launchFromButton(type);
-      });
-    });
-
-    // Finale barrage button
-    document.getElementById("btnFinale").addEventListener("click", () => {
-      this.audio.unlock();
-      this._launchFinale();
-    });
-
-    // Auto show button
+    // Side rail: Auto Show
     this.btnAutoShow.addEventListener("click", () => {
       this.audio.unlock();
       this.autoShow = !this.autoShow;
       this.btnAutoShow.classList.toggle("active", this.autoShow);
-      this.btnAutoShow.textContent = this.autoShow ? "Auto Show: On" : "Auto Show: Off";
+      this.btnAutoShow.setAttribute("aria-pressed", String(this.autoShow));
       if (this.autoShow) {
-        this.nextAutoLaunchMs = performance.now() + 200;
+        this.nextAutoLaunchMs = performance.now() + 180;
       }
+    });
+
+    // Side rail: Launch random realistic firework
+    this.btnLaunch.addEventListener("click", () => {
+      this.audio.unlock();
+      const shell = SHELL_TYPES[Math.floor(Math.random() * SHELL_TYPES.length)];
+      this._launchFromButton(shell);
+    });
+
+    // Side rail: Custom Name Firework modal
+    this.btnNameFirework.addEventListener("click", () => {
+      this.audio.unlock();
+      this.settingsDrawer.classList.add("hidden");
+      this.customNameInput.value = this.customName;
+      this.nameModal.classList.remove("hidden");
+      setTimeout(() => this.customNameInput.focus(), 60);
+    });
+
+    document.getElementById("btnCloseNameModal").addEventListener("click", () => {
+      this.nameModal.classList.add("hidden");
+    });
+
+    this.nameModal.addEventListener("click", (e) => {
+      if (e.target === this.nameModal) {
+        this.nameModal.classList.add("hidden");
+      }
+    });
+
+    // Color theme chips inside custom name modal
+    document.querySelectorAll(".theme-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        document.querySelectorAll(".theme-chip").forEach((c) => c.classList.remove("active"));
+        chip.classList.add("active");
+        this.customNameTheme = chip.dataset.theme || "gold";
+      });
+    });
+
+    this.toggleAutoName.addEventListener("change", (e) => {
+      this.includeNameInAuto = e.target.checked;
+    });
+
+    const submitCustomName = () => {
+      this.audio.unlock();
+      const text = this.customNameInput.value.trim();
+      this.customName = text;
+      this._updateNameBadge();
+      this.nameModal.classList.add("hidden");
+      if (text) {
+        this._launchCustomName(text, this.customNameTheme);
+      }
+    };
+
+    this.btnLaunchCustomName.addEventListener("click", submitCustomName);
+    this.customNameInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submitCustomName();
+      }
+    });
+
+    // Side rail: Finale barrage
+    this.btnFinale.addEventListener("click", () => {
+      this.audio.unlock();
+      this._launchFinale();
+    });
+
+    // Bottom center: Camera Record button
+    this.btnRecord.addEventListener("click", () => {
+      this.audio.unlock();
+      this._toggleRecording();
+    });
+
+    // Saved video toast controls
+    this.btnSaveClip.addEventListener("click", () => {
+      this.recorder.saveOrShareLastClip();
+    });
+    this.btnDismissClip.addEventListener("click", () => {
+      this.clipToast.classList.add("hidden");
     });
 
     // Direct canvas tap-to-launch in sky
@@ -201,9 +290,46 @@ class SkyBurstApp {
         this.settingsDrawer.classList.add("hidden");
         return;
       }
+      if (!this.nameModal.classList.contains("hidden")) return;
       this.audio.unlock();
       this._handleCanvasTap(e.clientX, e.clientY);
     });
+  }
+
+  _updateNameBadge() {
+    const hasName = Boolean(this.customName);
+    this.btnNameFirework.classList.toggle("has-name", hasName);
+    this.railNameLabel.textContent = hasName ? this.customName.slice(0, 6).toUpperCase() : "Name";
+  }
+
+  async _toggleRecording() {
+    if (!this.recorder.isSupported()) {
+      this.dockHint.textContent = "Video recording isn't supported in this browser";
+      return;
+    }
+
+    if (!this.recorder.isRecording) {
+      this.clipToast.classList.add("hidden");
+      const started = this.recorder.start();
+      if (started) {
+        this.btnRecord.classList.add("recording");
+        this.btnRecord.setAttribute("aria-pressed", "true");
+        this.btnRecord.setAttribute("aria-label", "Stop recording");
+        this.recTimerPill.classList.remove("hidden");
+        this.recTimerText.textContent = "00:00";
+      }
+    } else {
+      this.btnRecord.classList.remove("recording");
+      this.btnRecord.setAttribute("aria-pressed", "false");
+      this.btnRecord.setAttribute("aria-label", "Start recording");
+      this.recTimerPill.classList.add("hidden");
+
+      const result = await this.recorder.stop();
+      if (result && result.blob && result.blob.size > 0) {
+        this.clipToastMeta.textContent = `${formatTimer(result.durationSec)} · Ready to save`;
+        this.clipToast.classList.remove("hidden");
+      }
+    }
   }
 
   _handleResize() {
@@ -225,7 +351,6 @@ class SkyBurstApp {
     this.startError.classList.add("hidden");
     this.audio.unlock();
 
-    // Request iOS / mobile orientation sensor permission inside the click gesture
     this.skyDetector.setFacingMode(initialFacing);
     await this.skyDetector.enableSensors();
 
@@ -238,7 +363,6 @@ class SkyBurstApp {
       if (!ok) return;
     }
 
-    // Lazily warm up MediaPipe person segmenter when front camera is chosen
     if (initialFacing === "user" && !useDemo && this.personSegEnabled) {
       this.personSegmenter.init();
     }
@@ -246,6 +370,7 @@ class SkyBurstApp {
     this.started = true;
     this.startOverlay.classList.add("hidden");
     this.topHud.classList.remove("hidden");
+    this.sideRail.classList.remove("hidden");
     this.bottomDock.classList.remove("hidden");
     this.modeSubtleTag.classList.remove("hidden");
     this._updateModeLabels();
@@ -253,7 +378,6 @@ class SkyBurstApp {
     this.lastFrameTime = performance.now();
     requestAnimationFrame((t) => this._loop(t));
 
-    // In demo mode, launch a welcome burst right away
     if (useDemo) {
       setTimeout(() => this._launchFromButton("chrysanthemum"), 550);
     }
@@ -287,8 +411,7 @@ class SkyBurstApp {
       this.facingMode = facingMode;
       this.skyDetector.setFacingMode(facingMode);
       return true;
-    } catch (err) {
-      // Fallback: try any available camera (e.g., laptop webcam when back cam requested)
+    } catch {
       try {
         const fallbackStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
         this.stream = fallbackStream;
@@ -360,6 +483,13 @@ class SkyBurstApp {
     }
   }
 
+  _pulseSkyGuard() {
+    this.skyGuardBanner.style.transform = "translate(-50%, -50%) scale(1.04)";
+    setTimeout(() => {
+      this.skyGuardBanner.style.transform = "";
+    }, 160);
+  }
+
   _handleCanvasTap(clientX, clientY) {
     const normX = clientX / Math.max(1, this.viewportW);
     const normY = clientY / Math.max(1, this.viewportH);
@@ -378,11 +508,7 @@ class SkyBurstApp {
   _launchFromButton(shellType) {
     const target = this.skyDetector.pickSkyTarget();
     if (!target) {
-      // Gently pulse the guard banner to remind user to point at sky
-      this.skyGuardBanner.style.transform = "translate(-50%, -50%) scale(1.04)";
-      setTimeout(() => {
-        this.skyGuardBanner.style.transform = "";
-      }, 160);
+      this._pulseSkyGuard();
       return;
     }
 
@@ -393,8 +519,32 @@ class SkyBurstApp {
     );
   }
 
+  _launchCustomName(text, theme = "gold") {
+    const target = this.skyDetector.pickSkyTarget();
+    if (!target) {
+      this._pulseSkyGuard();
+      return;
+    }
+
+    // Bias name burst slightly toward the upper center of detected sky for crisp readability
+    const centeredX = target.normX * 0.45 + 0.5 * 0.55;
+    const upperY = Math.min(target.normY, 0.42);
+    const useX = this.skyDetector.isSkyPoint(centeredX, upperY) ? centeredX : target.normX;
+    const useY = this.skyDetector.isSkyPoint(centeredX, upperY) ? upperY : target.normY;
+
+    this.fireworks.launchText(
+      useX * this.canvas.width,
+      useY * this.canvas.height,
+      text,
+      theme
+    );
+  }
+
   _launchFinale() {
-    if (!this.skyDetector.getState().skyReady) return;
+    if (!this.skyDetector.getState().skyReady) {
+      this._pulseSkyGuard();
+      return;
+    }
     this.audio.playFinale();
     const sequence = ["peony", "willow", "saturn", "chrysanthemum", "crackle", "willow", "chrysanthemum"];
     sequence.forEach((shell, i) => {
@@ -410,6 +560,15 @@ class SkyBurstApp {
         }
       }, i * 240);
     });
+
+    // If the user configured a custom name, fire it proudly right in the finale climax!
+    if (this.customName) {
+      setTimeout(() => {
+        if (this.started && this.skyDetector.getState().skyReady) {
+          this._launchCustomName(this.customName, this.customNameTheme);
+        }
+      }, 920);
+    }
   }
 
   _spawnTapRipple(x, y, blocked) {
@@ -421,7 +580,6 @@ class SkyBurstApp {
     setTimeout(() => el.remove(), 550);
   }
 
-  /** Compute exact object-fit: cover crop rectangle for video -> canvas */
   _getVideoCoverRect(vw, vh, cw, ch) {
     const videoAspect = vw / Math.max(1, vh);
     const canvasAspect = cw / Math.max(1, ch);
@@ -437,7 +595,6 @@ class SkyBurstApp {
     return { sx, sy, sw, sh };
   }
 
-  /** Draw the live video (cover-cropped + mirrored on front cam) into bgCanvas */
   _drawCameraBackground() {
     const cw = this.bgCanvas.width;
     const ch = this.bgCanvas.height;
@@ -468,11 +625,9 @@ class SkyBurstApp {
     return { crop, mirror };
   }
 
-  /** Simulated realistic twilight/night skyline + ground (for testing without a camera) */
   _drawDemoNightScene(ctx, w, h) {
     const horizonY = h * 0.72;
 
-    // Deep midnight blue sky gradient
     const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
     skyGrad.addColorStop(0, "#050a18");
     skyGrad.addColorStop(0.58, "#0c1833");
@@ -480,7 +635,6 @@ class SkyBurstApp {
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, w, horizonY);
 
-    // Subtle twinkling stars
     const t = performance.now() * 0.0016;
     for (const s of this.demoStars) {
       const a = 0.28 + 0.42 * Math.sin(t + s.phase);
@@ -490,7 +644,6 @@ class SkyBurstApp {
       ctx.fill();
     }
 
-    // Distant mountain / horizon haze
     ctx.fillStyle = "#12192b";
     ctx.beginPath();
     ctx.moveTo(0, horizonY);
@@ -504,7 +657,6 @@ class SkyBurstApp {
     ctx.closePath();
     ctx.fill();
 
-    // City skyline buildings along horizon (clearly non-sky foreground so sky mask clips around them!)
     const buildings = [
       [0.0, 0.09, 0.15],
       [0.08, 0.07, 0.21],
@@ -526,13 +678,12 @@ class SkyBurstApp {
       ctx.fillStyle = "#181d2b";
       ctx.fillRect(rx, ry, rw, rh + h * 0.3);
 
-      // Lit warm windows (adds texture & light contrast just like real buildings)
       ctx.fillStyle = "rgba(255, 224, 150, 0.52)";
       const cols = Math.max(2, Math.floor(rw / (11 * this.dpr)));
       const rows = Math.max(3, Math.floor(rh / (14 * this.dpr)));
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
-          if (((r * 7 + c * 13 + Math.floor(bx * 100)) % 5) < 2) {
+          if ((r * 7 + c * 13 + Math.floor(bx * 100)) % 5 < 2) {
             ctx.fillRect(
               rx + 4 * this.dpr + c * ((rw - 8 * this.dpr) / cols),
               ry + 6 * this.dpr + r * ((rh - 10 * this.dpr) / rows),
@@ -544,7 +695,6 @@ class SkyBurstApp {
       }
     }
 
-    // Ground / waterfront promenade below horizon
     const groundGrad = ctx.createLinearGradient(0, horizonY, 0, h);
     groundGrad.addColorStop(0, "#1d2230");
     groundGrad.addColorStop(1, "#0d1017");
@@ -552,20 +702,17 @@ class SkyBurstApp {
     ctx.fillRect(0, horizonY + h * 0.02, w, h - horizonY);
   }
 
-  /** Draw a simulated foreground person silhouette when testing Front Cam inside Demo Mode */
   _drawDemoPersonForeground(ctx, w, h) {
     const cx = w * 0.5;
     const headY = h * 0.54;
     const headR = Math.min(w, h) * 0.105;
 
     ctx.save();
-    // Subtle dark silhouette with rim light from fireworks
     const grad = ctx.createLinearGradient(cx, headY - headR, cx, h);
     grad.addColorStop(0, "#1c2233");
     grad.addColorStop(1, "#0b0e17");
     ctx.fillStyle = grad;
 
-    // Shoulders & torso
     ctx.beginPath();
     ctx.moveTo(cx - headR * 2.5, h);
     ctx.quadraticCurveTo(cx - headR * 2.1, headY + headR * 1.15, cx - headR * 0.55, headY + headR * 0.95);
@@ -574,12 +721,10 @@ class SkyBurstApp {
     ctx.closePath();
     ctx.fill();
 
-    // Head
     ctx.beginPath();
     ctx.ellipse(cx, headY, headR * 0.86, headR * 1.05, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Faint edge rim highlight so user clearly sees fireworks passing BEHIND the person
     ctx.strokeStyle = "rgba(255, 215, 165, 0.25)";
     ctx.lineWidth = 2 * this.dpr;
     ctx.stroke();
@@ -587,7 +732,6 @@ class SkyBurstApp {
   }
 
   _updateHud(skyState, personPresent) {
-    // Update top status pill
     this.skyStatusPill.classList.remove("status-ready", "status-blocked", "status-checking");
     if (skyState.skyReady) {
       this.skyStatusPill.classList.add("status-ready");
@@ -600,7 +744,6 @@ class SkyBurstApp {
       this.skyStatusText.textContent = "Scanning sky…";
     }
 
-    // Show pitch badge when gyroscope is active
     if (skyState.hasGyro && !this.demoMode) {
       this.pitchBadge.classList.remove("hidden");
       const deg = Math.round(skyState.elevationDeg);
@@ -613,10 +756,13 @@ class SkyBurstApp {
         : `Visual Sky Detection · Sky ${Math.round(skyState.skyRatio * 100)}%`;
     }
 
-    // Center warning banner when aimed at ground or no clear sky
+    if (this.recorder.isRecording) {
+      this.recTimerText.textContent = formatTimer(this.recorder.getElapsedSeconds());
+    }
+
     const blocked = this.strictSkyLock && !skyState.skyReady;
     this.skyGuardBanner.classList.toggle("hidden", !blocked);
-    this.bottomDock.classList.toggle("sky-blocked", blocked);
+    this.sideRail.classList.toggle("sky-blocked", blocked);
 
     if (blocked) {
       if (skyState.reason === "ground") {
@@ -626,11 +772,13 @@ class SkyBurstApp {
         this.guardTitle.textContent = "No Clear Sky Detected";
         this.guardSub.textContent = "Aim at open sky away from walls or floor";
       }
-      this.dockHint.textContent = "Aim at open sky to unlock launchers";
+      this.dockHint.textContent = "Aim at open sky to unlock fireworks";
+    } else if (this.recorder.isRecording) {
+      this.dockHint.textContent = "Recording live AR display · Tap red button to stop";
     } else if (this.facingMode === "user" && personPresent) {
-      this.dockHint.textContent = "Person detected — fireworks will burst behind you";
+      this.dockHint.textContent = "Behind-person active · Tap sky or press Record";
     } else {
-      this.dockHint.textContent = "Tap anywhere in the sky or press a shell below";
+      this.dockHint.textContent = "Tap sky to launch · Press center to record";
     }
 
     this._updateModeLabels();
@@ -657,7 +805,7 @@ class SkyBurstApp {
       hasPersonMask = true;
     }
 
-    // 3. Analyze sky mask (combines gyroscope pitch + clear-sky segmentation)
+    // 3. Analyze sky mask
     const skyState = this.skyDetector.analyzeFrame(this.bgCanvas, {
       strictSkyLock: this.strictSkyLock,
       demoMode: this.demoMode,
@@ -665,17 +813,23 @@ class SkyBurstApp {
       personOverlayCanvas: !this.demoMode && hasPersonMask ? this.personCutoutCanvas : null,
     });
 
-    // 4. Auto show scheduler (only launches when clear sky is locked!)
+    // 4. Auto Show scheduler (mixes custom name fireworks every 4th burst when configured!)
     if (this.autoShow && skyState.skyReady && nowMs >= this.nextAutoLaunchMs) {
-      const shell = SHELL_TYPES[Math.floor(Math.random() * SHELL_TYPES.length)];
-      this._launchFromButton(shell);
-      this.nextAutoLaunchMs = nowMs + 850 + Math.random() * 1100;
+      this.autoShowBurstCounter++;
+      if (this.customName && this.includeNameInAuto && this.autoShowBurstCounter % 4 === 0) {
+        this._launchCustomName(this.customName, this.customNameTheme);
+        this.nextAutoLaunchMs = nowMs + 2200 + Math.random() * 800;
+      } else {
+        const shell = SHELL_TYPES[Math.floor(Math.random() * SHELL_TYPES.length)];
+        this._launchFromButton(shell);
+        this.nextAutoLaunchMs = nowMs + 850 + Math.random() * 1100;
+      }
     }
 
-    // 5. Update physics fireworks
+    // 5. Update fireworks physics
     this.fireworks.update(dt);
 
-    // 6. Composite Layer 1: Camera video background
+    // 6. Composite Layer 1: Background video
     this.ctx.drawImage(this.bgCanvas, 0, 0);
 
     // 7. Composite Layer 2: Fireworks strictly clipped to sky mask
@@ -687,30 +841,27 @@ class SkyBurstApp {
       mctx.drawImage(fwCanvas, 0, 0);
 
       if (this.strictSkyLock) {
-        // Clip fireworks strictly to detected sky pixels!
         mctx.globalCompositeOperation = "destination-in";
         mctx.drawImage(skyState.maskCanvas, 0, 0, cw, ch);
         mctx.globalCompositeOperation = "source-over";
       }
 
-      // Additive glow blending makes sparks look luminous over real night/twilight sky
       this.ctx.save();
       this.ctx.globalCompositeOperation = "lighter";
       this.ctx.drawImage(this.maskedFwCanvas, 0, 0);
       this.ctx.restore();
     }
 
-    // 8. Composite Layer 3 (Front Cam): Place segmented person ON TOP of fireworks!
+    // 8. Composite Layer 3 (Front Cam): Place segmented person ON TOP of fireworks
     if (hasPersonMask) {
       if (this.demoMode) {
         this._drawDemoPersonForeground(this.ctx, cw, ch);
       } else if (videoInfo && this.personSegmenter.hasMask) {
-        // Draw pre-built pixel-aligned person cutout cleanly IN FRONT OF the fireworks!
         this.ctx.drawImage(this.personCutoutCanvas, 0, 0);
       }
     }
 
-    // 9. Optional debug overlay (cyan = detected sky, magenta = detected person)
+    // 9. Optional debug overlay
     if (this.showDebugMask) {
       this._drawDebugOverlay(skyState, videoInfo, hasPersonMask);
     }
@@ -758,7 +909,6 @@ class SkyBurstApp {
     const cw = this.canvas.width;
     const ch = this.canvas.height;
 
-    // Tint detected sky region cyan
     this.maskedFwCtx.clearRect(0, 0, cw, ch);
     this.maskedFwCtx.globalCompositeOperation = "source-over";
     this.maskedFwCtx.fillStyle = "rgba(34, 211, 238, 0.28)";
@@ -768,7 +918,6 @@ class SkyBurstApp {
     this.maskedFwCtx.globalCompositeOperation = "source-over";
     this.ctx.drawImage(this.maskedFwCanvas, 0, 0);
 
-    // Draw horizon line if gyro active
     if (skyState.hasGyro && !this.demoMode) {
       const hy = skyState.horizonNormY * ch;
       this.ctx.save();
@@ -782,7 +931,6 @@ class SkyBurstApp {
       this.ctx.restore();
     }
 
-    // Tint detected person pink on front cam
     if (hasPersonMask && !this.demoMode && videoInfo && this.personSegmenter.hasMask) {
       const mCanvas = this.personSegmenter.maskCanvas;
       const { crop, mirror } = videoInfo;
